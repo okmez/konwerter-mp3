@@ -1,0 +1,4 @@
+customtkinter
+yt-dlp
+imageio-ffmpeg
+pillow
