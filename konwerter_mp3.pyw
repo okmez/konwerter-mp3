@@ -95,6 +95,7 @@ def resource(name):
     return Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / name
 
 
+DOWNLOAD_TRIES = 8  # ile razy próbować, gdy YouTube odpowiada 403
 BOT_MESSAGE = ("YouTube tymczasowo blokuje pobieranie z tego komputera (uznał program za bota). "
                "To nie wina linku ani programu. Zwykle samo mija po kilku godzinach. "
                "Linki otwierają się normalnie w przeglądarce, a pobrane już filmy dalej da się odsłuchać i generować. "
@@ -1090,12 +1091,25 @@ class App(ctk.CTk):
             return cached
         opts = {"format": "bestaudio/best", "outtmpl": str(self.tmp / "%(id)s.%(ext)s"),
                 "noplaylist": True, "quiet": True, "no_warnings": True, "ffmpeg_location": self.ffmpeg}
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+        for attempt in range(DOWNLOAD_TRIES):
             try:
-                path = info["requested_downloads"][0]["filepath"]
-            except (KeyError, IndexError):
-                path = ydl.prepare_filename(info)
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=True)
+                    try:
+                        path = info["requested_downloads"][0]["filepath"]
+                    except (KeyError, IndexError):
+                        path = ydl.prepare_filename(info)
+                break
+            except Exception as e:
+                # YouTube losowo odrzuca część świeżych linków do pliku (403). Nowa próba dostaje nowy link.
+                if "403" not in str(e):
+                    raise
+                if attempt == DOWNLOAD_TRIES - 1:
+                    raise RuntimeError(f"YouTube odmówił pobrania tego filmu {DOWNLOAD_TRIES} razy z rzędu (błąd 403). "
+                                       "Spróbuj ponownie za chwilę. Jeśli to się powtarza, potrzebna może być "
+                                       "nowsza wersja pobierania z YouTube.") from None
+                opts["continuedl"] = False  # od zera: nowy link może prowadzić do innego formatu
+                time.sleep(0.4 * attempt)
         result = {"path": path, "title": info.get("title") or "",
                   "duration": info.get("duration") or probe_duration(self.ffmpeg, path)}
         self.cache[url] = result
